@@ -86,6 +86,19 @@ textarea{min-height:60px;resize:vertical}
         <select id="meses"><option value="3">3 meses</option><option value="6" selected>6 meses</option><option value="12">12 meses</option></select></div>
     </div>
     <div>
+      <label>Valor estimado da licitação</label>
+      <div class="linha">
+        <div class="estreito" style="flex:0 1 180px"><input type="text" id="valmin" placeholder="de R$ (ex.: 300 mil)" autocomplete="off" inputmode="decimal" aria-label="Valor mínimo"></div>
+        <div class="estreito" style="flex:0 1 180px"><input type="text" id="valmax" placeholder="até R$ (ex.: 500 mil)" autocomplete="off" inputmode="decimal" aria-label="Valor máximo"></div>
+        <div style="flex:1 1 260px"><div class="opcoes" id="faixas" style="margin-top:0"></div></div>
+      </div>
+      <div class="opcoes" style="gap:14px;margin-top:8px">
+        <label class="dica" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="semvalor"> Incluir licitações sem valor divulgado</label>
+        <label class="dica" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="faixactr" checked> Aplicar a faixa também aos contratos dos últimos meses</label>
+      </div>
+      <div class="dica" id="faixaTxt">Em branco = qualquer valor. Aceita “500 mil”, “1,5 mi” ou “500.000”.</div>
+    </div>
+    <div>
       <label>Ramo do lead</label>
       <div class="opcoes" id="presets"></div>
     </div>
@@ -285,6 +298,25 @@ async function coletar(cfg){
 
 // ---------- formatação ----------
 const fmtN = n => Number(n||0).toLocaleString("pt-BR");
+// "500 mil", "1,5 mi", "R$ 500.000,00", "300000" -> número em reais
+function lerValor(txt){
+  let t = norm(txt).replace(/r\$/g, "").replace(/\s+/g, "");
+  if (!t) return null;
+  let mult = 1;
+  if (/(mil|k)$/.test(t)){ mult = 1e3; t = t.replace(/(mil|k)$/, ""); }
+  else if (/(mi|milh[a-z]*|mm)$/.test(t)){ mult = 1e6; t = t.replace(/(mi|milh[a-z]*|mm)$/, ""); }
+  if (mult > 1) t = t.replace(/\./g, "").replace(",", ".");
+  else t = t.replace(/\.(?=\d{3}(\D|$))/g, "").replace(/,(\d{1,2})$/, ".$1").replace(/,/g, "");
+  const v = parseFloat(t);
+  return isFinite(v) && v >= 0 ? v * mult : null;
+}
+function textoFaixa(f){
+  const a = f.min > 0, b = f.max < Infinity;
+  if (a && b) return `${mi(f.min)} a ${mi(f.max)}`;
+  if (a) return `acima de ${mi(f.min)}`;
+  if (b) return `até ${mi(f.max)}`;
+  return "qualquer valor";
+}
 function mi(v){
   v = +v || 0;
   if (v >= 1e6) return "R$ " + (v/1e6).toLocaleString("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1}) + " mi";
@@ -410,10 +442,19 @@ function tabelaAbertas(lista, comKm){
 }
 
 function montarDeck(cfg, dados){
-  const {lead, contato, ramo, cidade, raio, meses, termos, corte, hoje} = cfg;
+  const {lead, contato, ramo, cidade, raio, meses, termos, corte, hoje, faixa} = cfg;
   const o = [cidade[3], cidade[4]];
   const kmDe = it => { const m = porIbge.get(String(it.codigo_ibge)); return m ? dist(o, [m[3], m[4]]) : Infinity; };
-  const abertas = dados.abertas.map(it => ({...it, _km: kmDe(it)}));
+  // Faixa de valor escolhida para o porte do cliente
+  const temFaixa = faixa.min > 0 || faixa.max < Infinity;
+  const naFaixa = v => !temFaixa || (v > 0 ? v >= faixa.min && v <= faixa.max : faixa.semValor);
+  const txtFaixa = textoFaixa(faixa);
+  const abertasTodas = dados.abertas.map(it => ({...it, _km: kmDe(it)}));
+  const abertas = abertasTodas.filter(it => naFaixa(valorAberta(it)));
+  const noRaioFora = abertasTodas.filter(it => it._km <= raio && !naFaixa(valorAberta(it)));
+  const semValorRaio = noRaioFora.filter(it => !(valorAberta(it) > 0)).length, foraFaixaRaio = noRaioFora.length - semValorRaio;
+  dados = {...dados, contratos: faixa.contratos ? dados.contratos.filter(it => naFaixa(valorContrato(it))) : dados.contratos};
+  const fxCtr = temFaixa && faixa.contratos ? ` na faixa de ${txtFaixa}` : "";
   const perto = abertas.filter(it => it._km <= raio).sort((a,b) => a._km - b._km || new Date(a.data_fim_vigencia) - new Date(b.data_fim_vigencia));
   const fora = abertas.filter(it => it._km > raio).sort((a,b) => valorAberta(b) - valorAberta(a));
   const ctr = dados.contratos.map(it => ({...it, _km: kmDe(it), _v: valorContrato(it)}));
@@ -452,7 +493,7 @@ function montarDeck(cfg, dados){
 
   slides.push({idx:"Capa", html:`<section class="slide"><div class="in">${LOGO?`<img class="logo" alt="Leandro Oliveira" src="${LOGO}">`:""}<div class="eyebrow">${para}</div>
     <h1>Oportunidades em <em>${esc(ramo)}</em> na região de ${esc(nomeCid)}</h1>
-    <p class="lead">O que está aberto agora num raio de ${raio} km de ${esc(nomeCid)} e o que órgãos públicos da região contrataram nos últimos ${meses} meses. Dados do Portal Nacional de Contratações Públicas (PNCP), consultados em ${dmy(hoje)}.</p>
+    <p class="lead">O que está aberto agora num raio de ${raio} km de ${esc(nomeCid)}${temFaixa ? `, com valor estimado de ${txtFaixa},` : ""} e o que órgãos públicos da região contrataram nos últimos ${meses} meses. Dados do Portal Nacional de Contratações Públicas (PNCP), consultados em ${dmy(hoje)}.</p>
     <div class="row r3"><div class="card"><h3>Parte 1</h3><div class="sub">Licitações abertas para proposta até ${raio} km de ${esc(nomeCid)}</div></div>
     <div class="card"><h3>Parte 2</h3><div class="sub">Contratos assinados de ${dmy(corte)} a ${dmy(hoje)} no mesmo raio</div></div>
     <div class="card"><h3>Fonte</h3><div class="sub">PNCP, busca pelos termos do ramo e conferência do objeto de cada processo</div></div></div></div></section>`});
@@ -468,19 +509,19 @@ function montarDeck(cfg, dados){
   if (perto.length) destaques.push(`${perto.length} licitações estão abertas agora no raio${encerra7 ? `, ${encerra7} delas encerram nos próximos 7 dias` : ""}.`);
   if (fora.length) destaques.push(`Ampliando para ${ufsTxt}, há mais ${fora.length} processos abertos fora do raio.`);
   S("Resumo executivo", "O que a região está comprando no seu ramo", `
-    <div class="row r2"><div class="hero"><h3>Abertas agora · até ${raio} km</h3><div class="big">${perto.length} processos</div><div class="sub">Valor estimado somado: ${mi(vPerto)}.${fora.length ? ` Mais ${fora.length} abertos no restante de ${ufsTxt}.` : ""}</div></div>
-    <div class="card"><h3>Contratados nos últimos ${meses} meses · até ${raio} km</h3><div class="big acc">${fmtN(ctr.length)} contratos</div><div class="sub">Valor somado: ${mi(vCtr)}.${med ? ` Mediana de ${mi(med)}.` : ""}</div></div></div>
+    <div class="row r2"><div class="hero"><h3>Abertas agora · até ${raio} km${temFaixa ? ` · ${txtFaixa}` : ""}</h3><div class="big">${perto.length} processos</div><div class="sub">Valor estimado somado: ${mi(vPerto)}.${fora.length ? ` Mais ${fora.length} abertos no restante de ${ufsTxt}.` : ""}</div></div>
+    <div class="card"><h3>Contratados nos últimos ${meses} meses · até ${raio} km${fxCtr ? ` · ${txtFaixa}` : ""}</h3><div class="big acc">${fmtN(ctr.length)} contratos</div><div class="sub">Valor somado: ${mi(vCtr)}.${med ? ` Mediana de ${mi(med)}.` : ""}</div></div></div>
     <ul class="l">${destaques.map(d => `<li>${d}</li>`).join("")}</ul>`, "Resumo executivo");
 
   S("Método", "Como o estudo foi feito", `<div class="row r2">
     <div class="card"><h3>Parte 1 · Abertas</h3><div class="sub">Busca no PNCP por editais e avisos de contratação em fase de proposta em ${ufsTxt}, em todas as modalidades, com os termos: ${termos.map(t => "“" + esc(t.txt) + "”").join(", ")}. Cada resultado teve o objeto conferido contra os termos.</div></div>
     <div class="card"><h3>Parte 2 · Últimos ${meses} meses</h3><div class="sub">Contratos publicados no PNCP com assinatura a partir de ${dmy(corte)}, de órgãos sediados em ${cfg.ibgeRaio.size} municípios num raio de ${raio} km de ${esc(nomeCid)}. Mesmos termos e mesma conferência do objeto.</div></div></div>
-    <p class="note">Os valores são do processo ou contrato inteiro. A busca lê o objeto publicado: contratos em que o item aparece só na planilha não entram, então os números são um piso. Distâncias em linha reta a partir do centro de ${esc(nomeCid)}.</p>`, "Como foi feito");
+    <p class="note">${temFaixa ? `Faixa de valor aplicada: ${txtFaixa}${faixa.contratos ? ", nas licitações abertas e nos contratos" : ", só nas licitações abertas"}${faixa.semValor ? "; licitações sem valor divulgado foram mantidas" : ""}. ` : ""}Os valores são do processo ou contrato inteiro. A busca lê o objeto publicado: contratos em que o item aparece só na planilha não entram, então os números são um piso. Distâncias em linha reta a partir do centro de ${esc(nomeCid)}.</p>`, "Como foi feito");
 
-  S(`Parte 1 · Até ${raio} km de ${esc(nomeCid)}`, `${perto.length} processos abertos no raio da região`, perto.length
+  S(`Parte 1 · Até ${raio} km de ${esc(nomeCid)}`, `${perto.length} processos abertos no raio da região${temFaixa ? `, de ${txtFaixa}` : ""}`, (temFaixa && noRaioFora.length ? `<p class="note">Ficaram de fora ${[foraFaixaRaio ? `${foraFaixaRaio} processos abertos no raio com valor fora da faixa` : "", semValorRaio ? `${semValorRaio} sem valor divulgado (orçamento sigiloso ou não informado), que podem caber no porte da empresa e valem uma olhada no edital` : ""].filter(Boolean).join(" e ")}.</p>` : "") + (perto.length
     ? `<div class="row r4"><div class="card"><h3>No raio</h3><div class="big acc">${perto.length}</div><div class="sub">${mi(vPerto)}</div></div><div class="card"><h3>Encerram em 7 dias</h3><div class="big">${encerra7}</div></div><div class="card"><h3>No restante de ${ufsTxt}</h3><div class="big">${fora.length}</div><div class="sub">${mi(soma(fora, valorAberta))}</div></div><div class="card"><h3>Municípios</h3><div class="big">${new Set(perto.map(x => x.codigo_ibge)).size}</div></div></div>
       ${porDia.length ? `<div class="card"><h3>Quantos processos encerram por dia</h3>${colunas(porDia)}</div>` : ""}`
-    : `<p class="lead">Nenhum processo do ramo está recebendo proposta neste raio hoje. Os processos abertos mudam toda semana: veja a Parte 2 para o ritmo de contratação da região.</p>`, "Abertas: o quadro");
+    : `<p class="lead">Nenhum processo do ramo${temFaixa ? ` nessa faixa de valor` : ""} está recebendo proposta neste raio hoje. Os processos abertos mudam toda semana: veja a Parte 2 para o ritmo de contratação da região.</p>`), "Abertas: o quadro");
 
   if (perto.length){
     for (let i = 0; i < perto.length; i += 14){
@@ -548,14 +589,40 @@ function montarDeck(cfg, dados){
 
   const saud = contato ? `Olá, ${contato}! Tudo bem?` : "Olá! Tudo bem?";
   const msg = `${saud}\n\nPreparei um estudo rápido de licitações em ${ramo} na região de ${nomeCid}${lead ? `, pensando na ${lead}` : ""}:\n\n` +
-    (perto.length ? `• ${perto.length} licitações abertas agora num raio de ${raio} km (${mi(vPerto)} estimados)${encerra7 ? `, ${encerra7} encerrando nos próximos 7 dias` : ""}\n` : "") +
-    (ctr.length ? `• ${fmtN(ctr.length)} contratos assinados nos últimos ${meses} meses na região, somando ${mi(vCtr)}\n` : "") +
+    (perto.length ? `• ${perto.length} licitações abertas agora num raio de ${raio} km${temFaixa ? `, na faixa de ${txtFaixa}` : ""} (${mi(vPerto)} estimados)${encerra7 ? `, ${encerra7} encerrando nos próximos 7 dias` : ""}\n` : "") +
+    (ctr.length ? `• ${fmtN(ctr.length)} contratos assinados nos últimos ${meses} meses na região${fxCtr}, somando ${mi(vCtr)}\n` : "") +
     (fornecedores.length ? `• ${fornecedores.length} empresas diferentes venceram, ou seja, o mercado está aberto\n` : "") +
     (portaisNomes.length ? `• As disputas acontecem em ${portaisNomes.length > 1 ? portaisNomes.length + " portais diferentes (" + portaisNomes.slice(0,4).join(", ") + ")" : "no portal " + portaisNomes[0]}\n` : "") +
     `\nO arquivo em anexo traz a lista com os links de cada edital. Se quiser, posso te mostrar como participar com segurança jurídica.`;
   return {html, msg, arquivo: `estudo-${slug(ramo)}-${slug(nomeCid)}-${hoje.toISOString().slice(0,10)}.html`};
 }
 const slug = s => norm(s).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+
+// ---------- faixa de valor ----------
+const FAIXAS = [["Até 100 mil","","100 mil"],["100 a 300 mil","100 mil","300 mil"],["300 a 500 mil","300 mil","500 mil"],
+  ["500 mil a 1 mi","500 mil","1 mi"],["1 a 5 mi","1 mi","5 mi"],["Qualquer valor","",""]];
+$("faixas").innerHTML = FAIXAS.map((f, i) => `<button data-f="${i}">${f[0]}</button>`).join("");
+$("faixas").addEventListener("click", ev => {
+  const f = FAIXAS[+ev.target.dataset.f]; if (!f) return;
+  $("valmin").value = f[1]; $("valmax").value = f[2]; mostrarFaixa();
+});
+function lerFaixa(silencioso){
+  const a = lerValor($("valmin").value), b = lerValor($("valmax").value);
+  if ((a === null && $("valmin").value.trim()) || (b === null && $("valmax").value.trim())){
+    if (!silencioso) alert("Não entendi o valor. Use, por exemplo, 300 mil, 1,5 mi ou 500.000.");
+    return null;
+  }
+  const f = {min: a || 0, max: b == null || b === 0 && !$("valmax").value.trim() ? Infinity : b, semValor: $("semvalor").checked, contratos: $("faixactr").checked};
+  if (f.min > f.max){ if (!silencioso) alert("O valor mínimo está maior que o máximo."); return null; }
+  return f;
+}
+function mostrarFaixa(){
+  const f = lerFaixa(true);
+  [...$("faixas").children].forEach((b, i) => b.classList.toggle("on", FAIXAS[i][1] === $("valmin").value.trim() && FAIXAS[i][2] === $("valmax").value.trim()));
+  $("faixaTxt").textContent = !f ? "Valor não reconhecido. Use, por exemplo, 300 mil, 1,5 mi ou 500.000."
+    : (f.min > 0 || f.max < Infinity) ? `Buscando licitações de ${textoFaixa(f)}.` : "Em branco = qualquer valor. Aceita “500 mil”, “1,5 mi” ou “500.000”.";
+}
+for (const id of ["valmin","valmax"]) $(id).addEventListener("input", mostrarFaixa);
 
 // ---------- fluxo ----------
 let atual = null;
@@ -566,12 +633,13 @@ $("gerar").addEventListener("click", async () => {
   EXCLUIR = termosDe($("excluir").value);
   if (!termos.length){ alert("Escolha um ramo ou digite os termos de busca."); $("termos").focus(); return; }
   const raio = +$("raio").value, meses = +$("meses").value;
+  const faixa = lerFaixa(); if (!faixa) return;
   const hoje = new Date(), corte = new Date(hoje.getFullYear(), hoje.getMonth() - meses, hoje.getDate());
   const o = [origem[3], origem[4]];
   const noRaio = MUN.filter(m => dist(o, [m[3], m[4]]) <= raio);
   const ufs = [origem[1], ...new Set(noRaio.map(m => m[1]).filter(u => u !== origem[1]))];
   const cfg = {lead: $("lead").value.trim(), contato: $("contato").value.trim(), ramo: $("ramo").value.trim() || termos[0].txt,
-    cidade: origem, raio, meses, termos, ufs, ibgeRaio: new Set(noRaio.map(m => String(m[2]))), corte, hoje};
+    cidade: origem, raio, meses, termos, ufs, ibgeRaio: new Set(noRaio.map(m => String(m[2]))), corte, hoje, faixa};
   $("gerar").disabled = true; $("saida").classList.remove("on"); reqs = 0;
   try {
     const dados = await coletar(cfg);
@@ -607,7 +675,7 @@ function mostrarLeads(){
   $("leads").innerHTML = l.map((x, i) => `<span><button data-i="${i}">${esc(x.lead || x.cidade)} · ${esc(x.cidade)}</button><button class="x" data-del="${i}" title="Remover">×</button></span>`).join("");
 }
 $("salvar").addEventListener("click", () => {
-  const x = {lead:$("lead").value.trim(), contato:$("contato").value.trim(), cidade:$("cidade").value.trim(), raio:$("raio").value, meses:$("meses").value, ramo:$("ramo").value.trim(), termos:$("termos").value.trim(), excluir:$("excluir").value.trim()};
+  const x = {lead:$("lead").value.trim(), contato:$("contato").value.trim(), cidade:$("cidade").value.trim(), raio:$("raio").value, meses:$("meses").value, ramo:$("ramo").value.trim(), termos:$("termos").value.trim(), excluir:$("excluir").value.trim(), valmin:$("valmin").value.trim(), valmax:$("valmax").value.trim(), semvalor:$("semvalor").checked, faixactr:$("faixactr").checked};
   if (!x.cidade){ alert("Preencha ao menos a cidade."); return; }
   const l = lerLeads().filter(y => !(y.lead === x.lead && y.cidade === x.cidade));
   l.unshift(x); gravarLeads(l.slice(0, 50)); mostrarLeads();
@@ -616,7 +684,9 @@ $("leads").addEventListener("click", ev => {
   const l = lerLeads();
   if (ev.target.dataset.del != null){ l.splice(+ev.target.dataset.del, 1); gravarLeads(l); mostrarLeads(); return; }
   const x = l[+ev.target.dataset.i]; if (!x) return;
-  for (const k of ["lead","contato","cidade","raio","meses","ramo","termos","excluir"]) if (x[k] != null) $(k).value = x[k];
+  for (const k of ["lead","contato","cidade","raio","meses","ramo","termos","excluir","valmin","valmax"]) $(k).value = x[k] != null ? x[k] : (k === "valmin" || k === "valmax" ? "" : $(k).value);
+  $("semvalor").checked = x.semvalor === true; $("faixactr").checked = x.faixactr !== false;
+  mostrarFaixa();
   aoDigitarCidade();
 });
 mostrarLeads();
@@ -627,6 +697,9 @@ if (P.get("cidade")){ $("cidade").value = P.get("cidade") + (P.get("uf") ? " - "
 if (P.get("raio") && [...$("raio").options].some(o => o.value === P.get("raio"))) $("raio").value = P.get("raio");
 if (P.get("termos")) $("termos").value = P.get("termos");
 if (P.get("ramo")) $("ramo").value = P.get("ramo");
+if (P.get("valmin")) $("valmin").value = P.get("valmin");
+if (P.get("valmax")) $("valmax").value = P.get("valmax");
+mostrarFaixa();
 </script>
 </body>
 </html>
