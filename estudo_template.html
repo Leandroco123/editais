@@ -99,6 +99,17 @@ textarea{min-height:60px;resize:vertical}
       <div class="dica" id="faixaTxt">Buscando licitações a partir de R$ 100 mil. Números sem unidade contam em mil: “180” = R$ 180 mil.</div>
     </div>
     <div>
+      <label>Nota CAPAG do órgão (capacidade de pagamento, Tesouro Nacional)</label>
+      <div class="opcoes" id="capag" style="gap:14px">
+        <label class="dica" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" value="A" checked> A e A+</label>
+        <label class="dica" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" value="B" checked> B e B+</label>
+        <label class="dica" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" value="C"> C</label>
+        <label class="dica" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" value="D"> D</label>
+        <label class="dica" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" value="S"> Sem nota</label>
+      </div>
+      <div class="dica">Só entram no estudo as licitações abertas de órgãos com as notas marcadas. Prefeituras usam a nota do município e órgãos estaduais, a do estado. Órgãos federais e estatais não têm CAPAG e sempre entram.</div>
+    </div>
+    <div>
       <label>Ramo do lead</label>
       <div class="opcoes" id="presets"></div>
     </div>
@@ -379,6 +390,7 @@ h2{font-family:'Arial Black',Arial,sans-serif;font-size:1.9rem;line-height:1.15;
 .hero{background:linear-gradient(135deg,#D96725,#A94B14);border-radius:16px;padding:1.6rem 1.8rem}.hero .big{color:#fff;font-size:3.2rem}.hero h3,.hero .sub{color:rgba(255,255,255,.85)}
 ul.l{list-style:none;display:grid;gap:.7rem}ul.l li{padding-left:1.3rem;position:relative;line-height:1.5;color:var(--ink)}ul.l li::before{content:"";position:absolute;left:0;top:.6em;width:7px;height:7px;background:var(--acc);border-radius:50%}
 table{width:100%;border-collapse:collapse;font-size:.78rem}th{text-align:left;font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);padding:.5rem .6rem;border-bottom:1px solid var(--line)}td{padding:.5rem .6rem;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.35}td.n,th.n{text-align:right;white-space:nowrap}
+.cp{display:inline-block;min-width:2.1em;text-align:center;padding:.1rem .45rem;border-radius:6px;font-weight:800;white-space:nowrap;color:#0B151C}.cpA{background:#7CC79A}.cpB{background:#E9CF6B}.cpC{background:#EE9A55}.cpD{background:#EA7A73}.cpS{background:#9AA7AE}.cpn{display:block;font-size:.68rem;color:var(--mute);white-space:nowrap}
 td a{color:var(--acct);text-decoration:none;font-weight:700}
 .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}.bars{display:grid;gap:.55rem}.bar{display:grid;grid-template-columns:180px minmax(0,1fr) 150px;gap:.8rem;align-items:center;font-size:.85rem}.bar i{display:block;height:14px;border-radius:4px;background:var(--acc);min-width:3px}.bar span{min-width:0;overflow-wrap:anywhere}.bar span:last-child{text-align:right;color:var(--mute)}
 .cols{display:flex;align-items:flex-end;gap:.9rem;height:220px;padding-top:1rem}.col{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:.4rem;height:100%}.col i{display:block;width:100%;background:var(--acc);border-radius:6px 6px 0 0;min-height:3px}.col b{font-size:.78rem}.col span{font-size:.72rem;color:var(--mute);text-align:center;overflow-wrap:anywhere}
@@ -442,14 +454,35 @@ function portal(it){
 }
 const semPrefixo = s => String(s || "").replace(/^\s*\[[^\]]{3,40}\]\s*-?\s*/, "");
 
+// ---------- CAPAG (capacidade de pagamento, Tesouro Nacional) ----------
+const CAPAG = /*__CAPAG__*/null;
+// Órgão municipal usa a nota do município; estadual, a do estado; federal e estatal não têm nota (g = null)
+function capag(it){
+  if (it.esfera_id === "F") return {g: null, txt: "Federal"};
+  if (!["M","E","D"].includes(it.esfera_id)) return {g: null, txt: "Não se aplica"};
+  const est = it.esfera_id !== "M" || it.uf === "DF"; // distrital usa a nota do DF
+  const nota = CAPAG.notas[est ? it.uf : String(it.codigo_ibge)] || "";
+  const g = /^[ABCD]/.test(nota) ? nota[0] : "S";
+  return {g, txt: g === "S" ? "Sem nota" : nota, de: est ? "Estado " + it.uf : ""};
+}
+function seloCapag(it){
+  const c = capag(it);
+  if (!c.g) return `<span class="cpn">${c.txt}</span>`;
+  return `<span class="cp cp${c.g}">${c.txt}</span>${c.de ? `<span class="cpn">${esc(c.de)}</span>` : ""}`;
+}
+const NOMES_CAPAG = {A: "A", B: "B", C: "C", D: "D", S: "sem nota"};
+const juntaOu = xs => xs.length > 1 ? xs.slice(0, -1).join(", ") + " ou " + xs[xs.length - 1] : xs[0] || "";
+const lerCapag = () => [...$("capag").querySelectorAll("input:checked")].map(i => i.value);
+const marcarCapag = notas => $("capag").querySelectorAll("input").forEach(i => { i.checked = notas.includes(i.value); });
+
 function tabelaAbertas(lista, comKm){
-  return `<div class="tw"><table><thead><tr><th>Município</th>${comKm?'<th class="n">Km</th>':''}<th>Objeto</th><th class="hm">Órgão</th><th class="n">Valor</th><th class="n">Encerra</th><th>Portal da disputa</th><th>Edital</th></tr></thead><tbody>${
-    lista.map(it => { const p = portal(it); return `<tr><td>${esc(it.municipio_nome)}${comKm?"":" - "+it.uf}</td>${comKm?`<td class="n">${Math.round(it._km)}</td>`:""}<td>${esc(corta(semPrefixo(it.description),150))}</td><td class="hm">${esc(titulo(corta(it.orgao_nome,50)))}</td><td class="n">${mi(valorAberta(it))}</td><td class="n">${dm(it.data_fim_vigencia)}</td><td>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.nome)}</a>` : esc(p.nome)}</td><td><a href="${esc(linkPncp(it))}" target="_blank" rel="noopener">PNCP</a></td></tr>`; }).join("")
+  return `<div class="tw"><table><thead><tr><th>Município</th>${comKm?'<th class="n">Km</th>':''}<th>Objeto</th><th class="hm">Órgão</th><th>CAPAG</th><th class="n">Valor</th><th class="n">Encerra</th><th>Portal da disputa</th><th>Edital</th></tr></thead><tbody>${
+    lista.map(it => { const p = portal(it); return `<tr><td>${esc(it.municipio_nome)}${comKm?"":" - "+it.uf}</td>${comKm?`<td class="n">${Math.round(it._km)}</td>`:""}<td>${esc(corta(semPrefixo(it.description),150))}</td><td class="hm">${esc(titulo(corta(it.orgao_nome,50)))}</td><td>${seloCapag(it)}</td><td class="n">${mi(valorAberta(it))}</td><td class="n">${dm(it.data_fim_vigencia)}</td><td>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.nome)}</a>` : esc(p.nome)}</td><td><a href="${esc(linkPncp(it))}" target="_blank" rel="noopener">PNCP</a></td></tr>`; }).join("")
   }</tbody></table></div>`;
 }
 
 function montarDeck(cfg, dados){
-  const {lead, contato, ramo, cidade, raio, meses, termos, corte, hoje, faixa, brasil} = cfg;
+  const {lead, contato, ramo, cidade, raio, meses, termos, corte, hoje, faixa, brasil, notas} = cfg;
   // Frases de área: raio em km ou Brasil inteiro
   const A = brasil
     ? {num: "no Brasil inteiro", ate: "Brasil inteiro", no: "no país", em: "no Brasil", regiao: "o país", mesmo: "no Brasil inteiro"}
@@ -462,7 +495,13 @@ function montarDeck(cfg, dados){
   const txtFaixa = textoFaixa(faixa);
   const comFaixa = faixa.max < Infinity ? `de ${txtFaixa}` : txtFaixa; // "de R$ 300 mil a R$ 500 mil" | "a partir de R$ 100 mil"
   const abertasTodas = dados.abertas.map(it => ({...it, _km: kmDe(it)}));
-  const abertas = abertasTodas.filter(it => naFaixa(valorAberta(it)));
+  const naNota = it => { const c = capag(it); return !c.g || notas.includes(c.g); };
+  const filtraCapag = notas.length < 5;
+  const txtNotas = juntaOu(notas.map(n => NOMES_CAPAG[n]));
+  const abertas = abertasTodas.filter(it => naFaixa(valorAberta(it)) && naNota(it));
+  // No raio, dentro da faixa de valor, mas com nota CAPAG não escolhida
+  const foraNota = abertasTodas.filter(it => it._km <= raio && naFaixa(valorAberta(it)) && !naNota(it));
+  const porNota = ["A","B","C","D","S"].map(n => [n, foraNota.filter(it => capag(it).g === n).length]).filter(x => x[1]).map(x => `${x[1]} ${x[0] === "S" ? "sem nota" : "com nota " + x[0]}`).join(", ");
   const noRaioFora = abertasTodas.filter(it => it._km <= raio && !naFaixa(valorAberta(it)));
   const semValorRaio = noRaioFora.filter(it => !(valorAberta(it) > 0)).length, foraFaixaRaio = noRaioFora.length - semValorRaio;
   dados = {...dados, contratos: faixa.contratos ? dados.contratos.filter(it => naFaixa(valorContrato(it))) : dados.contratos};
@@ -533,19 +572,20 @@ function montarDeck(cfg, dados){
   S("Método", "Como o estudo foi feito", `<div class="row r2">
     <div class="card"><h3>Parte 1 · Abertas</h3><div class="sub">Busca no PNCP por editais e avisos de contratação em fase de proposta em ${ufsTxt}, em todas as modalidades, com os termos: ${termos.map(t => "“" + esc(t.txt) + "”").join(", ")}. Cada resultado teve o objeto conferido contra os termos.</div></div>
     <div class="card"><h3>Parte 2 · Últimos ${meses} meses</h3><div class="sub">Contratos publicados no PNCP com assinatura a partir de ${dmy(corte)}, ${brasil ? "de órgãos de todo o país" : `de órgãos sediados em ${cfg.ibgeRaio.size} municípios num raio de ${raio} km de ${esc(nomeCid)}`}. Mesmos termos e mesma conferência do objeto.</div></div></div>
-    <p class="note">${temFaixa ? `Faixa de valor aplicada: ${txtFaixa}${faixa.contratos ? ", nas licitações abertas e nos contratos" : ", só nas licitações abertas"}${faixa.semValor ? "; licitações sem valor divulgado foram mantidas" : ""}. ` : ""}Os valores são do processo ou contrato inteiro. A busca lê o objeto publicado: contratos em que o item aparece só na planilha não entram, então os números são um piso. Distâncias em linha reta a partir do centro de ${esc(nomeCid)}.</p>`, "Como foi feito");
+    <p class="note">${temFaixa ? `Faixa de valor aplicada: ${txtFaixa}${faixa.contratos ? ", nas licitações abertas e nos contratos" : ", só nas licitações abertas"}${faixa.semValor ? "; licitações sem valor divulgado foram mantidas" : ""}. ` : ""}Os valores são do processo ou contrato inteiro. A busca lê o objeto publicado: contratos em que o item aparece só na planilha não entram, então os números são um piso. Distâncias em linha reta a partir do centro de ${esc(nomeCid)}.</p>
+    <p class="note">CAPAG: classificação do Tesouro Nacional sobre endividamento, poupança corrente e liquidez de caixa. Municípios na posição de ${CAPAG.mun}; estados, ${CAPAG.uf}.${filtraCapag ? ` Licitações abertas filtradas para órgãos com nota ${txtNotas || "nenhuma"}, mais os federais e estatais, que não têm CAPAG. Os contratos da Parte 2 não passam por esse filtro.` : ""}</p>`, "Como foi feito");
 
-  S(`Parte 1 · ${brasil ? "Brasil inteiro" : `Até ${raio} km de ${esc(nomeCid)}`}`, `${fmtN(perto.length)} processos abertos ${brasil ? "no país" : "no raio da região"}${temFaixa ? `, ${comFaixa}` : ""}`, (temFaixa && noRaioFora.length ? `<p class="note">Ficaram de fora ${[foraFaixaRaio ? `${foraFaixaRaio} processos abertos ${A.no} com valor fora da faixa` : "", semValorRaio ? `${semValorRaio} sem valor divulgado (orçamento sigiloso ou não informado), que podem caber no porte da empresa e valem uma olhada no edital` : ""].filter(Boolean).join(" e ")}.</p>` : "") + (perto.length
+  S(`Parte 1 · ${brasil ? "Brasil inteiro" : `Até ${raio} km de ${esc(nomeCid)}`}`, `${fmtN(perto.length)} processos abertos ${brasil ? "no país" : "no raio da região"}${temFaixa ? `, ${comFaixa}` : ""}`, (noRaioFora.length || foraNota.length ? `<p class="note">Ficaram de fora: ${[foraFaixaRaio ? `${foraFaixaRaio} processos abertos ${A.no} com valor fora da faixa` : "", semValorRaio ? `${semValorRaio} sem valor divulgado (orçamento sigiloso ou não informado), que podem caber no porte da empresa e valem uma olhada no edital` : "", foraNota.length ? `${foraNota.length} pela nota CAPAG do órgão (${porNota})` : ""].filter(Boolean).join("; ")}.</p>` : "") + (perto.length
     ? `<div class="row r4"><div class="card"><h3>${brasil ? "No Brasil" : "No raio"}</h3><div class="big acc">${perto.length}</div><div class="sub">${mi(vPerto)}</div></div><div class="card"><h3>Encerram em 7 dias</h3><div class="big">${encerra7}</div></div><div class="card"><h3>No restante de ${ufsTxt}</h3><div class="big">${fora.length}</div><div class="sub">${mi(soma(fora, valorAberta))}</div></div><div class="card"><h3>Municípios</h3><div class="big">${new Set(perto.map(x => x.codigo_ibge)).size}</div></div></div>
       ${porDia.length ? `<div class="card"><h3>Quantos processos encerram por dia</h3>${colunas(porDia)}</div>` : ""}`
-    : `<p class="lead">Nenhum processo do ramo${temFaixa ? ` nessa faixa de valor` : ""} está recebendo proposta ${brasil ? "no país" : "neste raio"} hoje. Os processos abertos mudam toda semana: veja a Parte 2 para o ritmo de contratação da região.</p>`), "Abertas: o quadro");
+    : `<p class="lead">Nenhum processo do ramo${temFaixa ? ` nessa faixa de valor` : ""}${filtraCapag ? " e com as notas CAPAG escolhidas" : ""} está recebendo proposta ${brasil ? "no país" : "neste raio"} hoje. Os processos abertos mudam toda semana: veja a Parte 2 para o ritmo de contratação da região.</p>`), "Abertas: o quadro");
 
   if (perto.length){
     const LIMITE_LISTA = 140; // até 10 slides de lista; o resto fica resumido na nota
     const lista = perto.slice(0, LIMITE_LISTA);
     for (let i = 0; i < lista.length; i += 14){
       const pag = lista.slice(i, i + 14);
-      S(`Parte 1 · Lista${lista.length > 14 ? ` (${i/14+1}/${Math.ceil(lista.length/14)})` : ""}`, `${brasil ? `Abertas no Brasil, das mais próximas de ${esc(nomeCid)}` : `Abertas até ${raio} km de ${esc(nomeCid)}`}`, tabelaAbertas(pag, true) + `<p class="note">Km em linha reta a partir de ${esc(nomeCid)}. Confira prazos e exigências no edital antes de participar.${perto.length > LIMITE_LISTA ? ` Mostrando os ${LIMITE_LISTA} mais próximos entre ${fmtN(perto.length)}.` : ""}</p>`, i ? null : "Abertas perto do lead");
+      S(`Parte 1 · Lista${lista.length > 14 ? ` (${i/14+1}/${Math.ceil(lista.length/14)})` : ""}`, `${brasil ? `Abertas no Brasil, das mais próximas de ${esc(nomeCid)}` : `Abertas até ${raio} km de ${esc(nomeCid)}`}`, tabelaAbertas(pag, true) + `<p class="note">Km em linha reta a partir de ${esc(nomeCid)}. CAPAG é a nota de capacidade de pagamento do município ou do estado no Tesouro Nacional, de A (melhor) a D. Confira prazos e exigências no edital antes de participar.${perto.length > LIMITE_LISTA ? ` Mostrando os ${LIMITE_LISTA} mais próximos entre ${fmtN(perto.length)}.` : ""}</p>`, i ? null : "Abertas perto do lead");
     }
   }
   const basePortal = perto.length ? perto : abertas;
@@ -598,6 +638,7 @@ function montarDeck(cfg, dados){
   S("Fontes e limites", "O que este estudo não faz", `<ul class="l">
     <li>Fonte: Portal Nacional de Contratações Públicas (pncp.gov.br), consultado em ${dmy(hoje)}. Órgãos que ainda não publicam no PNCP não aparecem.</li>
     <li>A busca depende dos termos escolhidos e do texto do objeto publicado. Processos descritos de forma genérica podem ficar de fora.</li>
+    <li>A CAPAG mede a saúde fiscal do município ou do estado. Não é um histórico de atraso com fornecedores nem garante pagamento em dia.</li>
     <li>Não lê os editais em PDF. Prazos, valores e exigências devem ser conferidos no edital de cada processo.</li>
     ${dados.limitados ? `<li>Alguns termos tiveram mais resultados do que o limite de consulta. Os números podem estar abaixo do total real.</li>` : ""}
   </ul><p class="note">Estudo exclusivamente informativo, sem qualquer garantia de resultado em certames específicos. Leandro Oliveira, advocacia para empresas que vendem ao governo.</p>`, "Limites e fontes");
@@ -609,6 +650,7 @@ function montarDeck(cfg, dados){
   const saud = contato ? `Olá, ${contato}! Tudo bem?` : "Olá! Tudo bem?";
   const msg = `${saud}\n\nPreparei um estudo rápido de licitações em ${ramo} ${brasil ? "no Brasil inteiro" : `na região de ${nomeCid}`}${lead ? `, pensando na ${lead}` : ""}:\n\n` +
     (perto.length ? `• ${perto.length} licitações abertas agora ${A.num}${temFaixa ? `, com valor ${comFaixa}` : ""} (${mi(vPerto)} estimados)${encerra7 ? `, ${encerra7} encerrando nos próximos 7 dias` : ""}\n` : "") +
+    (perto.length && filtraCapag && notas.length && !notas.includes("S") ? `• Selecionei só órgãos com nota ${txtNotas} de capacidade de pagamento no Tesouro Nacional, além de federais e estatais\n` : "") +
     (ctr.length ? `• ${fmtN(ctr.length)} contratos assinados nos últimos ${meses} meses ${brasil ? "no país" : "na região"}${fxCtr}, somando ${mi(vCtr)}\n` : "") +
     (fornecedores.length ? `• ${fornecedores.length} empresas diferentes venceram, ou seja, o mercado está aberto\n` : "") +
     (portaisNomes.length ? `• As disputas acontecem em ${portaisNomes.length > 1 ? portaisNomes.length + " portais diferentes (" + portaisNomes.slice(0,4).join(", ") + ")" : "no portal " + portaisNomes[0]}\n` : "") +
@@ -661,7 +703,7 @@ $("gerar").addEventListener("click", async () => {
   const noRaio = brasil ? MUN : MUN.filter(m => dist(o, [m[3], m[4]]) <= raio);
   const ufs = [origem[1], ...new Set(noRaio.map(m => m[1]).filter(u => u !== origem[1]))];
   const cfg = {lead: $("lead").value.trim(), contato: $("contato").value.trim(), ramo: $("ramo").value.trim() || termos[0].txt,
-    cidade: origem, raio, meses, termos, ufs, ibgeRaio: new Set(noRaio.map(m => String(m[2]))), corte, hoje, faixa, brasil};
+    cidade: origem, raio, meses, termos, ufs, ibgeRaio: new Set(noRaio.map(m => String(m[2]))), corte, hoje, faixa, brasil, notas: lerCapag()};
   $("gerar").disabled = true; $("saida").classList.remove("on"); reqs = 0;
   try {
     const dados = await coletar(cfg);
@@ -697,7 +739,7 @@ function mostrarLeads(){
   $("leads").innerHTML = l.map((x, i) => `<span><button data-i="${i}">${esc(x.lead || x.cidade)} · ${esc(x.cidade)}</button><button class="x" data-del="${i}" title="Remover">×</button></span>`).join("");
 }
 $("salvar").addEventListener("click", () => {
-  const x = {lead:$("lead").value.trim(), contato:$("contato").value.trim(), cidade:$("cidade").value.trim(), raio:$("raio").value, meses:$("meses").value, ramo:$("ramo").value.trim(), termos:$("termos").value.trim(), excluir:$("excluir").value.trim(), valmin:$("valmin").value.trim(), valmax:$("valmax").value.trim(), semvalor:$("semvalor").checked, faixactr:$("faixactr").checked};
+  const x = {lead:$("lead").value.trim(), contato:$("contato").value.trim(), cidade:$("cidade").value.trim(), raio:$("raio").value, meses:$("meses").value, ramo:$("ramo").value.trim(), termos:$("termos").value.trim(), excluir:$("excluir").value.trim(), valmin:$("valmin").value.trim(), valmax:$("valmax").value.trim(), semvalor:$("semvalor").checked, faixactr:$("faixactr").checked, capag:lerCapag()};
   if (!x.cidade){ alert("Preencha ao menos a cidade."); return; }
   const l = lerLeads().filter(y => !(y.lead === x.lead && y.cidade === x.cidade));
   l.unshift(x); gravarLeads(l.slice(0, 50)); mostrarLeads();
@@ -708,6 +750,7 @@ $("leads").addEventListener("click", ev => {
   const x = l[+ev.target.dataset.i]; if (!x) return;
   for (const k of ["lead","contato","cidade","raio","meses","ramo","termos","excluir","valmin","valmax"]) $(k).value = x[k] != null ? x[k] : (k === "valmin" ? "100 mil" : k === "valmax" ? "" : $(k).value);
   $("semvalor").checked = x.semvalor === true; $("faixactr").checked = x.faixactr !== false;
+  marcarCapag(x.capag || ["A","B"]);
   mostrarFaixa();
   aoDigitarCidade();
 });
@@ -721,6 +764,7 @@ if (P.get("termos")) $("termos").value = P.get("termos");
 if (P.get("ramo")) $("ramo").value = P.get("ramo");
 if (P.get("valmin")) $("valmin").value = P.get("valmin");
 if (P.get("valmax")) $("valmax").value = P.get("valmax");
+if (P.get("capag")) marcarCapag(P.get("capag").toUpperCase().split(""));
 mostrarFaixa();
 </script>
 </body>
